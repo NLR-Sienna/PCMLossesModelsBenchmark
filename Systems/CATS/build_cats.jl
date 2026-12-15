@@ -300,11 +300,11 @@ function find_candidate_lines_for_upgrade(
                 push!(upgraded_arcs_buses, (get_number(get_from(arc)), get_number(get_to(arc))))
                 printstyled("    Number line: ", length(upgraded_lines)+1, "\n", color=:green)
 
-                # make the selected non-violated line overloaded: total rating = max flow - 50 MW (floored at 1 MW)
+                # make the selected non-violated line overloaded: total rating = max flow - 5 MW (floored at 1 MW)
                 if haskey(non_violated_max_flow, line_name)
                     parallel_lines = [get_component(PSY.ACBranch, system, k) for (k, v) in map_branch_name[Line] if v == line_name]
                     old_total = sum(get_rating.(parallel_lines))
-                    new_total = max(round(non_violated_max_flow[line_name] - 50.0), 1.0)
+                    new_total = max(round(non_violated_max_flow[line_name] - 5.0), 1.0)
                     for l in parallel_lines
                         set_rating!(l, get_rating(l) * new_total / old_total)
                     end
@@ -331,6 +331,11 @@ function find_candidate_generators(
     upgraded_arcs_buses::AbstractVector,
     num_buses_to_extract::Int
 )
+
+    if isempty(upgraded_arcs)
+        @warn "No upgraded arcs provided. Returning empty list of generators to duplicate."
+        return []
+    end
 
     # Create a vector of length num_lines_to_extract with integer entries
     # The sum should equal num_buses_to_extract
@@ -456,7 +461,8 @@ function find_candidate_lines_and_gens(
         num_buses_to_extract::Int,
         voltage_limit::Float64 = 0.0,
         reduce_radial_branches::Bool = false,
-        violation_only::Bool = true
+        violation_only::Bool = true;
+        optimizer = nothing
 )
 
     if reduce_radial_branches
@@ -486,11 +492,15 @@ function find_candidate_lines_and_gens(
 
     if voltage_limit != 0
         arcs_voltage_limit = get_components(x -> get_base_voltage(get_to(x))>= voltage_limit || get_base_voltage(get_from(x))>= voltage_limit, Arc, system)
-        branch_names_voltage_limit = get_name.(get_components(x -> get_arc(x) in arcs_voltage_limit, Branch, system))
+        arcs_voltage_limit_set = Set(arcs_voltage_limit)
+        # Only Lines are filtered; 3-winding transformers have no get_arc
+        branch_names_voltage_limit = Set(get_name.(get_components(x -> get_arc(x) in arcs_voltage_limit_set, Line, system)))
         set_device_model!(template, DeviceModel(Line, StaticBranch, use_slacks = true, attributes=Dict("filter_function" => x -> get_name(x) in branch_names_voltage_limit)))
     end
 
-    optimizer =  optimizer_with_attributes(Gurobi.Optimizer)
+    if optimizer === nothing
+        optimizer = optimizer_with_attributes(Gurobi.Optimizer)
+    end
 
     model = DecisionModel(
             template,
@@ -788,6 +798,7 @@ function build_model_with_flow_canceling_CATS(
     voltage_limit::Float64 = 0.0,
     reduce_radial_branches = false,
     quadratic_losses_voltage_limit::Float64 = 0.0,
+    add_slack::Bool = false,
     )
 
     candidate_lines_to_convert = collect(get_components(
@@ -845,8 +856,8 @@ function build_model_with_flow_canceling_CATS(
     set_device_model!(template, HydroReservoir, HydroEnergyModelReservoir)
     set_device_model!(template, DeviceModel(TwoTerminalGenericHVDCLine, HVDCTwoTerminalLossless))
     set_device_model!(template, RenewableNonDispatch, FixedOutput)
-    set_device_model!(template, DeviceModel(Line, StaticBranch, use_slacks = true, attributes=Dict("filter_function" => x -> get_name(x) in branch_names_voltage_limit)))
-    set_device_model!(template, DeviceModel(MonitoredLine, StaticBranch, use_slacks = true))
+    set_device_model!(template, DeviceModel(Line, StaticBranch, use_slacks = add_slack, attributes=Dict("filter_function" => x -> get_name(x) in branch_names_voltage_limit)))
+    set_device_model!(template, DeviceModel(MonitoredLine, StaticBranch, use_slacks = add_slack))
 
     model = DecisionModel(
         template,
@@ -860,8 +871,10 @@ function build_model_with_flow_canceling_CATS(
     build!(model; output_dir = mktempdir(; cleanup = true))
     
     # set slack penalty for branch flow slacks
-    slack_penalty = 1.0e5  # Choose a value in your objective/slack units
-    set_branch_slack_penalty!(model, slack_penalty)
+    if add_slack
+        slack_penalty = 1.0e5  # Choose a value in your objective/slack units
+        set_branch_slack_penalty!(model, slack_penalty)
+    end
 
     # get mapping from branch name to reduced branch name
     # accounts for parallel, reduced branches 
@@ -1091,6 +1104,7 @@ function build_model_with_flow_canceling_and_PWL_quadratic_losses_CATS(
     quadratic_losses_voltage_limit::Float64 = 0.0,
     quadratic_loss_line_names = nothing,
     num_pwl_segments::Int = 10,
+    add_slack::Bool = false,
     )
 
     candidate_lines_to_convert = collect(get_components(
@@ -1148,8 +1162,8 @@ function build_model_with_flow_canceling_and_PWL_quadratic_losses_CATS(
     set_device_model!(template, HydroReservoir, HydroEnergyModelReservoir)
     set_device_model!(template, DeviceModel(TwoTerminalGenericHVDCLine, HVDCTwoTerminalLossless))
     set_device_model!(template, RenewableNonDispatch, FixedOutput)
-    set_device_model!(template, DeviceModel(Line, StaticBranch, use_slacks = false, attributes=Dict("filter_function" => x -> get_name(x) in branch_names_voltage_limit)))
-    set_device_model!(template, DeviceModel(MonitoredLine, StaticBranch, use_slacks = false))
+    set_device_model!(template, DeviceModel(Line, StaticBranch, use_slacks = add_slack, attributes=Dict("filter_function" => x -> get_name(x) in branch_names_voltage_limit)))
+    set_device_model!(template, DeviceModel(MonitoredLine, StaticBranch, use_slacks = add_slack))
 
     model = DecisionModel(
         template,
@@ -1161,6 +1175,12 @@ function build_model_with_flow_canceling_and_PWL_quadratic_losses_CATS(
         store_variable_names = true,
         calculate_conflict = true)
     build!(model; output_dir = mktempdir(; cleanup = true))
+
+    # set slack penalty for branch flow slacks
+    if add_slack
+        slack_penalty = 1.0e5  # Choose a value in your objective/slack units
+        set_branch_slack_penalty!(model, slack_penalty)
+    end
 
     # get mapping from branch name to reduced branch name
     # accounts for parallel, reduced branches 

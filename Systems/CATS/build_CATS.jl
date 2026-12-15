@@ -220,7 +220,7 @@ function build_model_with_flow_canceling_terms_CATS(
     set_device_model!(template, DeviceModel(TwoTerminalGenericHVDCLine, HVDCTwoTerminalLossless))
     set_device_model!(template, RenewableNonDispatch, FixedOutput)
     #set_device_model!(template, DeviceModel(Transformer2W, StaticBranch, use_slacks = transformer_slacks, attributes=Dict("filter_function" => x -> get_name(x) in branch_names_voltage_limit)))
-    set_device_model!(template, DeviceModel(Source, ImportExportSourceModel, use_slacks = false, attributes=Dict("reservation" => false)))
+    #set_device_model!(template, DeviceModel(Source, ImportExportSourceModel, use_slacks = false, attributes=Dict("reservation" => false)))
     set_device_model!(template, DeviceModel(Line, StaticBranch, use_slacks = true, attributes=Dict("filter_function" => x -> get_name(x) in branch_names_voltage_limit)))
     #set_device_model!(template, DeviceModel(Line, StaticBranch, use_slacks = line_slacks, attributes=Dict("filter_function" => x -> get_name(x) in branch_names_voltage_limit)))
     #set_device_model!(template, DeviceModel(Line, StaticBranch, use_slacks = candidate_slacks, attributes=Dict("filter_function" => x -> get_name(x) in candidate_branch_names_voltage_limit)))
@@ -247,7 +247,7 @@ function build_model_with_flow_canceling_terms_CATS(
         #direct_mode_optimizer = false,
         #rebuild_model = false,
         store_variable_names = true,
-        calculate_conflict = false,
+        calculate_conflict = true,
         initial_time = timestamp(get_time_series_array(SingleTimeSeries, collect(get_components(PowerLoad, system))[1], "max_active_power"))[1]
     )
     build!(model; output_dir = mktempdir(; cleanup = true))

@@ -64,8 +64,12 @@ line_slacks = true
 quadratic_losses_voltage_limit = 230.0
 max_b = 1 / minimum(get_x.(get_components(Line, system)))
 M = 2*pi*max_b
+candidate_line_num = 500
+candidate_gen_num = 5
+candidate_line_limit = 230.0
+add_slack = true
 
-upgraded_arcs, upgraded_arcs_buses, gens_to_duplicate = find_candidate_lines_and_gens(system, 500, 5, 230.0, reduce_radial_branches, false)
+upgraded_arcs, upgraded_arcs_buses, gens_to_duplicate = find_candidate_lines_and_gens(system, candidate_line_num, candidate_gen_num, candidate_line_limit, reduce_radial_branches, false)
 
 add_candidate_lines_without_parallel!(system, upgraded_arcs,cost_data,1)
 add_candidate_generators_to_network!(
@@ -83,7 +87,7 @@ add_candidate_generators_to_network!(
 
 const GUROBI_ENV = Gurobi.Env()
 optimizer = JuMP.optimizer_with_attributes(() -> Gurobi.Optimizer(GUROBI_ENV),
-    "MIPGap" => 5e-3, "TimeLimit" => 25000, "Presolve" => 2, "Threads" => 50,
+    "MIPGap" => 1e-3, "TimeLimit" => 244800, "Presolve" => 2, "Threads" => 50,
     "MIPFocus" => 1,       # prioritize finding good feasible solutions over proving optimality
     "Heuristics" => 0.3,   # spend more time in feasibility heuristics (default 0.05)
     "Cuts" => 2,           # aggressive cut generation to tighten the relaxation
@@ -105,13 +109,13 @@ build_time = @elapsed model = build_model_with_flow_canceling_CATS(system;
     voltage_limit,
     reduce_radial_branches,
     quadratic_losses_voltage_limit,
+    add_slack,
 )
 println("Build time: ", round(build_time; digits = 2), " s")
 solve_time = @elapsed solve!(model)
 println("Solve time: ", round(solve_time; digits = 2), " s")
 
 res_fc_lossless = OptimizationProblemResults(model)
-#save_variables_to_csv(res_fc_lossless, joinpath(output_dir, "flow_canceling_lossless"))
 println("=== Flow-cancelling model solved ===")
 println("Objective: ", JuMP.objective_value(model.internal.container.JuMPmodel))
 
@@ -132,12 +136,44 @@ println("Line investment decisions (with losses):\n", inv_lines_fc)
 # )
 
 print_results_summary(
-    system, 2.5, voltage_limit, quadratic_losses_voltage_limit, M,
-    500, 3, 230.0, false,
+    model, system, 2.5, voltage_limit, quadratic_losses_voltage_limit, M,
+    candidate_line_num, candidate_gen_num, candidate_line_limit, false,
     JuMP.objective_value(model.internal.container.JuMPmodel),
     inv_lines_fc, build_time, solve_time;
     print_all_inv_lines = false,
 )
+
+
+results_dir = joinpath(this_path, "CATS_results", "230kV_Candidate_500")
+mkpath(results_dir)
+# Use the stored key objects directly. Post-build flow-cancelling variables are
+# present in the result dictionary but are not registered in the serialized metadata.
+result_variables = PSI.read_variables(res_fc_lossless, PSI.list_variable_keys(res_fc_lossless))
+for (name, values) in result_variables
+    CSV.write(joinpath(results_dir, "$(name).csv"), values)
+end
+
+slack_tolerance = 1e-6
+line_slack_variables = filter(
+    variable -> occursin(r"Slack.*__(Line|MonitoredLine)(?:_|$)", string(first(variable))),
+    result_variables,
+)
+if isempty(line_slack_variables)
+    println("No Line or MonitoredLine slack variables were found.")
+else
+    for (name, values) in line_slack_variables
+        nonzero_slacks = filter(
+            :value => value -> !ismissing(value) && abs(value) > slack_tolerance,
+            values,
+        )
+        isempty(nonzero_slacks) && continue
+
+        println("\nNon-zero $(name) values:")
+        println(nonzero_slacks)
+        println("Affected Line/MonitoredLine names:")
+        println.(unique(nonzero_slacks.name))
+    end
+end
 
 # #--------------Test ---------------------
 # built     = unique(filter(:value => v -> v > 0.5, inv_lines_fc).name)
@@ -147,4 +183,3 @@ print_results_summary(
 #     set_available!(get_component(MonitoredLine, system, name), false)
 # end
 # println("Set ", length(not_built), " candidate lines unavailable")
-

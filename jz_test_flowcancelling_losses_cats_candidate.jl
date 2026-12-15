@@ -50,7 +50,7 @@ const PSI = PowerSimulations
 
 function save_variables_to_csv(results, directory)
     mkpath(directory)
-    for (name, values) in PSI.read_variables(results)
+    for (name, values) in PSI.read_variables(results, PSI.list_variable_keys(results))
         CSV.write(joinpath(directory, "$(name).csv"), values)
     end
 end

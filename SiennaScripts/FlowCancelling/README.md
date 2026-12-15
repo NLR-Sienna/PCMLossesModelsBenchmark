@@ -48,6 +48,28 @@ Supporting builders (called by the top-level ones): `add_branch_investment_varia
 `_fc_add_loss_variables!`, `_fc_add_loss_to_copperplate_balance!`,
 `_fc_add_quadratic_loss_constraints!`.
 
+### CATS model
+
+For the CATS-specific SCED builder, see
+[`CATS_MODEL.md`](./CATS_MODEL.md). It explains candidate-line conversion,
+PTDF-based flow-cancelling constraints, investment costs, slack handling, keyword
+behavior, and the distinction between corrected flow expressions and actually
+adding quadratic-loss constraints.
+
+For an end-to-end walkthrough of the lossless CATS example script, including
+system preparation, candidate device construction, solving, and result exports,
+see [`CATS_LOSSLESS_SCRIPT.md`](./CATS_LOSSLESS_SCRIPT.md).
+
+For a concise presentation deck on candidate selection, candidate device
+construction, and CATS preparation, see
+[`CATS_CANDIDATE_WORKFLOW_SLIDES.md`](./CATS_CANDIDATE_WORKFLOW_SLIDES.md).
+
+For the 100-, 500-, and 1,000-candidate-line scenario results, see
+[`CATS_SCENARIO_COMPARISON_SLIDES.md`](./CATS_SCENARIO_COMPARISON_SLIDES.md).
+
+For the rationale and comparison plan for the 230 kV line filter and a future
+500 kV filter study, see [`CATS_VOLTAGE_FILTER_SLIDES.md`](./CATS_VOLTAGE_FILTER_SLIDES.md).
+
 ### Parallel lines (`-double_circuit`) and arc resolution
 
 On networks with parallel branches (e.g. RTS), `PTDFPowerModel` aggregates parallel circuits

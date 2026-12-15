@@ -5,15 +5,16 @@ PowerSystems.jl (`PSY.System`) objects that every model, simulation, and example
 script in this repository consumes. Each subfolder targets one test system and
 returns a `System` that is ready to feed into a UC / ED problem template.
 
-Three systems are provided, in increasing order of size and complexity:
+Four systems are provided, in increasing order of size and complexity:
 
 | System | Folder | Buses (approx.) | Use it for |
 | ------ | ------ | --------------- | ---------- |
 | 5-bus  | `5bus/` | 5   | Fast iteration, transmission-expansion / flow-cancelling experiments |
 | RTS    | `RTS/`  | 73  | Realistic-but-small benchmark; circular-flow and loss studies |
 | CATS   | `CATS/` | ~8500 | Large California system; production-scale stress tests |
+| EI     | `EI/` | Large | Eastern Interconnection UC, ED, and investment studies |
 
-All three integrate with the script libraries in
+The builders integrate with the script libraries in
 [`../SiennaScripts`](../SiennaScripts/README.md).
 
 ---
@@ -69,7 +70,60 @@ Key entry points:
 | `build_cats_uc_models_hv(...)` / `build_cats_ed_models_hv(...)` | CATS device models with the low-voltage branch `filter_function`. Note CATS uses `Transformer2W` (not `TapTransformer`) and has `SynchronousCondenser`. |
 | `build_cats_ed_models_acopf(...)` | CATS ED device models for the ACOPF formulation. |
 | `CATS_UC_MODELS` / `CATS_ED_MODELS` | Default device-model dictionaries for CATS. |
+| `find_candidate_lines_and_gens(...)` | Select candidate transmission arcs and generator locations from a slack-enabled PTDF dispatch. See [candidate selection details](CATS/CANDIDATE_SELECTION.md), including the optional derating of non-violated lines. |
 
 > The HV `filter_function` removes the per-branch flow-limit constraints for
 > low-voltage branches but keeps their contribution to the quadratic loss term:
 > the full system PTDF must still be passed to the PSI `NetworkModel`.
+
+## `EI/build_ei.jl`
+
+Include this file to load the EI builder and its flow-cancelling helpers.
+`build_ei_system(path)` loads an EI JSON and its
+adjacent metadata and time-series files, using the reference's two-hour horizon
+and interval by default. `EI_UC_MODELS` and `EI_ED_MODELS` include the EI hydro,
+storage, load, and HVDC formulations. Use `make_ei_template` to apply them:
+it configures the transport network for multi-terminal HVDC and defaults to
+constraining available lines with **both** endpoints at least 500 kV. Candidate
+lines are always constrained. The full PTDF still includes other AC branches.
+
+`find_ei_candidate_lines_and_gens` selects existing `Line` arcs and thermal or
+renewable generators from a slack-enabled dispatch. The
+`add_candidate_lines_without_parallel!` and `add_candidate_generators_to_network!`
+helpers add these candidates; the former needs a line-cost DataFrame as in the
+CATS workflow. `build_ei_flow_canceling_model` converts candidate lines to
+`MonitoredLine` in place and returns `(model, ptdf)`. Select `losses = :none`,
+`:quadratic`, or `:pwl`; quadratic and PWL losses cover `Line` and
+`MonitoredLine` flows, not transformer flows. The shared flow-expression helper
+always keeps monitored lines for losses, even below the loss-voltage threshold.
+Each AC subnetwork's balance includes only the losses of its own branches.
+PWL losses use tangent lower bounds, so modeled losses can be inflated when
+additional losses are not costly; check the reported PWL validation.
+An optimizer must be supplied; quadratic losses require a compatible solver.
+
+### EI line cost data
+
+[`EI_line_costs_and_lengths.csv`](EI/EI_line_costs_and_lengths.csv) contains
+one row per `Line` or `MonitoredLine` in the aggregated EI system, plus the
+additional lines in the offshore-HVDC PTDF variant. Shared line types and
+parallel counts come from the aggregated system. The `line_name`,
+`line_cost_millions`, and `amoritized_cost_per_hour` columns are compatible
+with `add_candidate_lines_without_parallel!`.
+
+Distances and costs are **synthetic**, not engineering estimates. Each bus
+pair deterministically samples a distance from the CATS line-distance
+distribution using a SHA-256 hash of its sorted bus numbers; parallel lines
+therefore have the same distance. Costs use $2 million/mile below 200 kV,
+$3 million/mile from 200 to below 345 kV, and $5 million/mile at 345 kV or
+above, based on the from-bus voltage. As in the CATS data, hourly costs use
+straight-line amortization over 20 years (8,760 hours/year), with no financing.
+The spelling `amoritized_cost_per_hour` is retained for compatibility.
+
+Run `julia --project=. jz_test_pwl_losses_ei.jl` from the repository root to
+select EI line and generator candidates, then solve both lossless and PWL
+flow-cancelling models on that same candidate scenario. It uses Xpress, the
+aggregated EI system, and the synthetic EI cost CSV. Results are written to
+separate `lossless/` and `pwl/` folders under `EI_results/500kV_Candidate_500/`.
+The script defaults to 500 candidate lines, five candidate generators, and a
+two-hour investment-cost horizon; adjust the function arguments for a smaller
+study. Candidate selection may derate non-violated lines, as in the CATS example.

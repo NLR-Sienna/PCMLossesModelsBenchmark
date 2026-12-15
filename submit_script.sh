@@ -1,16 +1,16 @@
 #!/bin/bash
 #SBATCH --account=wetoowiroc
 #SBATCH --output=logs/%j-%x.out
-#SBATCH --time=8:59:00
+#SBATCH --time=71:59:00
 #SBATCH --qos=high
-#SBATCH --partition=standard
+#SBATCH --partition=long
 #SBATCH --licenses=gurobi@slurmdb:1
 #SBATCH --ntasks=1
 #SBATCH --cpus-per-task=50
 
 
 # Load required modules
-module load "julia/1.12.1"
+module load "julia/1.12.6"
 module load gurobi
 
 
