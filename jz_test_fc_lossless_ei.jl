@@ -31,6 +31,8 @@ voltage_limit = 345.0,
 quadratic_losses_voltage_limit = 345.0,
 branch_slacks = true,
 reduce_radial_branches = true,
+num_time_periods = 2
+num_pwl_segments = 10
 
 num_time_periods > 0 || throw(ArgumentError("num_time_periods must be positive"))
 required_columns = (:line_name, :line_cost_millions, :amoritized_cost_per_hour)
